@@ -8,6 +8,16 @@ from .composition import center, clr, distance, proportions
 from .weighing import largest_adjustment, trial_weight, weighing
 
 
+class InsufficientArchive(ValueError):
+    """A substrate no longer has enough qualified history to build a reference."""
+
+    def __init__(self, substrate: str, available: int, required: int):
+        super().__init__(f"{substrate} 只有 {available} 个合格历史批次，至少需要 {required} 个。")
+        self.substrate = substrate
+        self.available = available
+        self.required = required
+
+
 def _split(rows: list[dict]):
     reference = defaultdict(list)
     candidates = []
@@ -40,6 +50,19 @@ def _coverage(archive: list[tuple[str, tuple[float, ...]]]) -> float:
     return distances[ceil(len(distances) * 0.9) - 1]
 
 
+def signature(result: dict) -> tuple:
+    """Material outcome of a run: nearest batch, recipe and retest decision.
+
+    The coverage threshold is deliberately not part of the signature: it is
+    recomputed for every re-inspection, and only matters when it flips a
+    decision, which *is* captured here.
+    """
+    return tuple(sorted(
+        (row["sample_id"], row["nearest"], row["decision"], row["reference_weighing"], row["deviation"])
+        for row in result["rows"]
+    ))
+
+
 def analyze(rows: list[dict], parameter: float) -> dict:
     if not isfinite(parameter) or not 1 <= parameter <= 8 or parameter != int(parameter):
         raise ValueError("纳入参考的近邻数须为 1 到 8 的整数。")
@@ -50,7 +73,7 @@ def analyze(rows: list[dict], parameter: float) -> dict:
         archive = reference.get(substrate, [])
         required = max(2, neighbor_count)
         if len(archive) < required:
-            raise ValueError(f"{substrate} 只有 {len(archive)} 个合格历史批次，至少需要 {required} 个。")
+            raise InsufficientArchive(substrate, len(archive), required)
         thresholds[substrate] = _coverage(archive)
 
     matches = []

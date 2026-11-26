@@ -29,6 +29,10 @@ def signed_download(run_id):
         review = reviews.lookup(db, run_id)
         if review is None or review.decision != Decision.APPROVE.value:
             raise HTTPException(409, "复核员签发后才能下载交接单。")
+        if review.expired_at is not None:
+            raise HTTPException(409, review.expired_reason or "此交接单已因磨耗复检过期，请等待新结果签发。")
+        if run.invalidated_at is not None:
+            raise HTTPException(409, run.invalidation_reason or "此计算单已因磨耗复检失效，请等待新结果签发。")
         selected = set(review.samples)
         rows = [
             {**row, "reviewer": review.reviewer, "review_note": review.note}
@@ -36,7 +40,7 @@ def signed_download(run_id):
         ]
         contents = render_csv(rows, result_keys() + ["reviewer", "review_note"], protect=True)
         return Response(
-            "\ufeff" + contents,
+            "﻿" + contents,
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{run_id}-handoff.csv"'},
         )

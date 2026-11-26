@@ -20,6 +20,11 @@ class Run(Base):
     error: Mapped[str | None] = mapped_column(Text)
     lease: Mapped[str | None] = mapped_column(String(36))
     attempts: Mapped[int] = mapped_column(default=0)
+    generation: Mapped[str | None] = mapped_column(String(64), default=None)
+    invalidated_at: Mapped[datetime | None] = mapped_column(default=None)
+    invalidation: Mapped[str | None] = mapped_column(String(20), default=None)
+    invalidation_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    superseded_by: Mapped[str | None] = mapped_column(String(36), default=None)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

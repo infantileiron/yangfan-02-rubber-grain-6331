@@ -27,6 +27,18 @@ def list_runs():
         return [run_view(run) for run in db.scalars(select(Run).order_by(Run.created_at.desc(), Run.id.desc()))]
 
 
+def wake(run_ids):
+    if not run_ids:
+        return
+    try:
+        with redis.pipeline() as commands:
+            commands.lpush(WAKE_KEY, *run_ids)
+            commands.ltrim(WAKE_KEY, 0, 99)
+            commands.execute()
+    except RedisError:
+        logger.warning("Redis wake signal failed. Worker will poll the database.")
+
+
 def submit(body, actor):
     control = PROFILE["parameter"]
     if not control["min"] <= body.parameter <= control["max"]:
@@ -38,11 +50,5 @@ def submit(body, actor):
         db.flush()
         record(db, actor, "run_queued", run.id)
         response = run_view(run)
-    try:
-        with redis.pipeline() as commands:
-            commands.lpush(WAKE_KEY, run.id)
-            commands.ltrim(WAKE_KEY, 0, 99)
-            commands.execute()
-    except RedisError:
-        logger.warning("Redis wake signal failed for %s. Worker will poll the database.", run.id)
+    wake([run.id])
     return response

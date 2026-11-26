@@ -5,13 +5,14 @@ from datetime import timedelta
 
 from sqlalchemy import and_, or_, select, update
 
-from src.business.algorithm import analyze
+from src.business.algorithm import InsufficientArchive, analyze
 from src.business.profile import PROFILE
 from src.config.settings import ARTIFACTS, Session
 from src.constants.workflow import Stage
 from src.models.base import new_id, utcnow
 from src.models.dataset import Dataset
 from src.models.run import Run
+from src.services import inspections, runs
 from src.services.audit import record
 from src.services.exports import result_keys
 from src.utils.csv_data import render_csv
@@ -26,6 +27,8 @@ def claim():
     stale = and_(Run.status == Stage.RUNNING.value, Run.started_at < expired)
     available = or_(Run.status == Stage.QUEUED.value, stale)
     with Session.begin() as db:
+        # Serialise the input snapshot against concurrent re-inspections.
+        inspections.lock_state(db)
         exhausted = db.scalars(select(Run).where(stale, Run.attempts >= MAX_ATTEMPTS).with_for_update(skip_locked=True))
         for run in exhausted:
             run.status = Stage.FAILED.value
@@ -43,7 +46,8 @@ def claim():
         run.started_at = utcnow()
         run.attempts += 1
         dataset = db.get(Dataset, run.dataset_id)
-        return run.id, run.lease, run.parameter, dataset.rows
+        run.generation = inspections.generation(db, dataset)
+        return run.id, run.lease, run.parameter, inspections.effective_rows(db, dataset), run.generation
 
 
 def verify_result(result):
@@ -62,17 +66,21 @@ def verify_result(result):
 
 
 def execute(job):
-    run_id, lease, parameter, rows = job
+    run_id, lease, parameter, rows, generation = job
     artifact = None
     result = None
     error = None
+    pending_retest = False
     try:
         result = verify_result(analyze(rows, parameter))
         artifact = f"{run_id}-{lease}.csv"
         path = ARTIFACTS / artifact
         temporary = path.with_suffix(".tmp")
-        temporary.write_text("\ufeff" + render_csv(result["rows"], result_keys(), protect=True), encoding="utf-8")
+        temporary.write_text("﻿" + render_csv(result["rows"], result_keys(), protect=True), encoding="utf-8")
         temporary.replace(path)
+    except InsufficientArchive as exc:
+        pending_retest = True
+        error = f"{exc} 合格批次不足，留待复测。"
     except ValueError as exc:
         error = str(exc)
     except Exception:
@@ -81,11 +89,36 @@ def execute(job):
     if error:
         result = None
     stage = Stage.FAILED.value if error else Stage.SUCCEEDED.value
+    published = False
+    wake = []
     with Session.begin() as db:
-        change = db.execute(update(Run).where(Run.id == run_id, Run.lease == lease, Run.status == Stage.RUNNING.value).values(
-            status=stage, result=result, artifact=artifact if not error else None, error=error, finished_at=utcnow(),
-        ))
-        if change.rowcount:
+        # Lock the revision row before publishing: a re-inspection either lands
+        # first (this run's input snapshot is then stale) or sees the committed
+        # result and re-judges it. Either way an old in-flight calculation can
+        # never silently restore a handoff.
+        inspections.lock_state(db)
+        run = db.get(Run, run_id)
+        change = None
+        if run is not None and run.lease == lease and run.status == Stage.RUNNING.value:
+            dataset = db.get(Dataset, run.dataset_id)
+            if run.generation == inspections.generation(db, dataset):
+                change = db.execute(update(Run).where(
+                    Run.id == run_id, Run.lease == lease, Run.status == Stage.RUNNING.value,
+                ).values(
+                    status=stage, result=result, artifact=artifact if not error else None,
+                    error=error, finished_at=utcnow(),
+                ))
+                if change.rowcount and pending_retest:
+                    inspections.hold_for_retest(db, run, error)
+            else:
+                inspections.resolve_stale(db, run)
+                if run.superseded_by:
+                    wake.append(run.superseded_by)
+        if change is not None and change.rowcount:
+            published = True
             record(db, "worker", f"run_{stage}", run_id)
-    if artifact and (error or not change.rowcount):
+    if artifact and (error or not published):
         (ARTIFACTS / artifact).unlink(missing_ok=True)
+    if wake:
+        runs.wake(wake)
+

@@ -11,6 +11,9 @@ export const api = {
   submit: data => request('/runs', { method: 'POST', body: data }),
   review: (id, data) => request('/runs/' + id + '/review', { method: 'POST', body: data }),
   reviews: () => request('/reviews'),
+  archive: () => request('/archive'),
+  reinspections: () => request('/reinspections'),
+  reinspect: data => request('/reinspections', { method: 'POST', body: data }),
   audit: () => request('/audit'),
   download: path => request(path, { download: true }),
 };

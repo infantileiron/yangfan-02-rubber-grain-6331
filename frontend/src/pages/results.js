@@ -3,6 +3,7 @@ import { resultChart } from '../components/chart.js';
 import { empty, exportButton, heading } from '../components/common/heading.js';
 import { status } from '../components/common/status.js';
 import { table } from '../components/common/table.js';
+import { invalidations } from '../constants/enums.js';
 import { escapeHtml as e, shortId, timeText } from '../utils/format.js';
 
 export async function resultsPage(profile, account, id) {
@@ -13,16 +14,21 @@ export async function resultsPage(profile, account, id) {
   const run = await api.run(chosen);
   const selector = runs.map(item => `<option value="${item.id}" ${item.id === run.id ? 'selected' : ''}>
       ${e(item.label)} · ${e(shortId(item.id))}</option>`).join('');
-  const actions = run.result ? exportButton('/runs/' + run.id + '/csv', 'analysis.csv', '导出计算结果') : '';
+  const actions = run.result && !run.invalidated_at ? exportButton('/runs/' + run.id + '/csv', 'analysis.csv', '导出计算结果') : '';
   const intro = heading(profile.labels.results, profile.labels.action, actions) +
     `<div class="result-pick"><label>计算单<select id="choose-result">${selector}</select></label>
     ${status(run.status)}<span class="muted">${e(timeText(run.created_at))}</span></div>`;
+  const invalidated = run.invalidated_at ? `<div class="empty"><h2>${e(invalidations[run.invalidation] || '复检后作废')}</h2>
+    <p>${e(run.invalidation_reason)}</p>
+    ${run.superseded_by ? `<p><a href="#results/${run.superseded_by}">查看复检后的新计算单</a></p>` :
+      '<p class="muted">合格批次不足，留待复测；补齐后会自动重算。</p>'}</div>` :
+    run.superseded_by ? `<p class="muted">复检后已有新计算单：<a href="#results/${run.superseded_by}">${shortId(run.superseded_by)}</a></p>` : '';
   const mount = root => {
     root.querySelector('#choose-result').onchange = event => { location.hash = '#results/' + event.target.value; };
   };
   if (!run.result) {
     return {
-      html: intro + (run.status === 'failed' ?
+      html: intro + (run.invalidated_at ? invalidated : run.status === 'failed' ?
         empty('计算失败', run.error, '<a href="#runs">调整输入后重试</a>') :
         `<div class="empty"><h2>等待后台计算</h2><p>页面会自动更新当前计算状态。</p></div>`),
       mount,
@@ -31,7 +37,7 @@ export async function resultsPage(profile, account, id) {
   }
   const result = run.result;
   return {
-    html: intro + `<div class="board results-board"><aside class="side">
+    html: intro + invalidated + `<div class="board results-board"><aside class="side">
       <h2>本次口径</h2><dl class="meta"><dt>${e(profile.parameter.label)}</dt><dd>${e(run.parameter)}</dd>
       <dt>数据版本</dt><dd><a href="#datasets/${run.dataset_id}">${shortId(run.dataset_id)}</a></dd>
       </dl><p class="muted">${e(profile.downstream)}</p>

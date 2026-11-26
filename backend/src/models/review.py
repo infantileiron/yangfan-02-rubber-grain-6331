@@ -15,4 +15,6 @@ class Review(Base):
     samples: Mapped[list] = mapped_column(JSON)
     note: Mapped[str] = mapped_column(Text)
     reviewer: Mapped[str] = mapped_column(String(160))
+    expired_at: Mapped[datetime | None] = mapped_column(default=None)
+    expired_reason: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

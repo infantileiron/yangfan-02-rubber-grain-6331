@@ -6,7 +6,7 @@ from src.config.settings import Session
 from src.constants.workflow import Decision, Stage
 from src.models.review import Review
 from src.schemas.resources import review_view
-from src.services import runs
+from src.services import inspections, runs
 from src.services.audit import record
 
 
@@ -21,9 +21,14 @@ def list_reviews():
 
 def sign(run_id, body, reviewer):
     with Session.begin() as db:
+        # Serialise against a concurrent re-inspection so a signature cannot be
+        # attached to a run that just lost its qualified coverage.
+        inspections.lock_state(db)
         run = runs.require(db, run_id)
         if run.status != Stage.SUCCEEDED.value:
             raise HTTPException(409, "计算成功后才能签审。")
+        if run.invalidated_at is not None:
+            raise HTTPException(409, run.invalidation_reason or "此计算单已因磨耗复检失效，请签审复检后的新结果。")
         if lookup(db, run_id) is not None:
             raise HTTPException(409, "此计算单已有交接决定。")
         valid = {row["sample_id"] for row in run.result["rows"]}

@@ -4,12 +4,14 @@ import { empty, exportButton, heading } from '../components/common/heading.js';
 import { bindForm, notice } from '../hooks/forms.js';
 import { navigate } from '../router/routes.js';
 import { columnNames } from '../types/profile.js';
-import { escapeHtml as e } from '../utils/format.js';
+import { escapeHtml as e, timeText } from '../utils/format.js';
 
 export async function datasetsPage(profile, account, id) {
   const items = await api.datasets();
   const active = items.find(item => item.id === id) || items[0];
   const detail = active && await api.dataset(active.id);
+  const archive = await api.archive();
+  const reinspections = await api.reinspections();
   const versionSelector = items.map(item => `<a class="version ${active?.id === item.id ? 'current' : ''}" href="#datasets/${item.id}">
     <strong>${e(item.name)}</strong><span>${item.count} 行 · ${e(item.checksum.slice(0, 8))}</span></a>`).join('');
   const intake = account.role === 'analyst' ? `<details class="intake" ${items.length ? '' : 'open'}>
@@ -20,6 +22,22 @@ export async function datasetsPage(profile, account, id) {
       <p class="muted">表头字段按此顺序排列</p><code class="header-example">${e(columnNames(profile.columns))}</code>
       <div class="form-error" data-error role="alert"></div><button type="submit">保存版本</button>
     </form></details>` : '';
+  const inspectForm = account.role === 'reviewer' && archive.length ? `<details class="intake">
+    <summary>登记磨耗复检</summary>
+    <form id="reinspect-form">
+      <label>历史批次<select name="sample_id">${archive.map(row =>
+        `<option value="${e(row.sample_id)}">${e(row.sample_id)} · ${e(row.substrate)}</option>`).join('')}</select></label>
+      <label>复检结论<select name="decision"><option value="未通过">未通过</option><option value="合格">合格</option></select></label>
+      <label>复检说明<textarea name="note" minlength="2" maxlength="1000" required></textarea></label>
+      <p class="muted">撤回合格结论后，近邻与同基材覆盖线均按剩余合格批次重算；受影响的试配单留档并等待复检结果重新签发。</p>
+      <div class="form-error" data-error role="alert"></div><button type="submit">保存复检</button>
+    </form></details>` : '';
+  const history = reinspections.length ? `<details class="details"><summary>复检流水</summary>
+    ${table([
+      {key: 'sample_id', label: '批次号'}, {key: 'decision', label: '复检结论'},
+      {key: 'reviewer', label: '复核员'}, {key: 'created_at', label: '时间'}, {key: 'note', label: '说明'},
+    ], reinspections, (row, column, value) =>
+      column.key === 'created_at' ? e(timeText(value)) : e(value))}</details>` : '';
   return {
     html: heading(profile.labels.datasets, profile.upstream,
       detail ? exportButton('/datasets/' + detail.id + '/csv', 'input.csv', '下载原始数据') : '') +
@@ -29,6 +47,19 @@ export async function datasetsPage(profile, account, id) {
       ${account.role === 'analyst' ? `<a class="button" href="#runs/${detail.id}">新建计算单</a>` : ''}</div>
       ${table(profile.columns, detail.rows.slice(0, 18))}` :
       empty('还没有可读样本', '分析员可上传符合字段要求的 CSV 文件。')}
+
+      <h3>历史归档磨耗</h3>
+      <p class="muted">复检结论优先于归档原件，并以撤销记录留档。</p>
+      ${inspectForm}
+      ${archive.length ? table([
+        {key: 'sample_id', label: '批次号'}, {key: 'substrate', label: '胶粒基材'},
+        {key: 'inspection', label: '当前磨耗结论'}, {key: 'reinspected', label: '复检'},
+      ], archive, (row, column, value) => {
+        if (column.key === 'inspection') return `<span class="status ${value === '合格' ? 's-succeeded' : 's-failed'}">${e(value ?? '缺结论')}</span>`;
+        if (column.key === 'reinspected') return value ? '已复检' : '原件';
+        return e(value);
+      }) : ''}
+      ${history}
 
       <details class="details"><summary>采集口径</summary><p>${e(profile.workflow)}</p>
       <ul>${profile.pain_points.map(point => `<li>${e(point)}</li>`).join('')}</ul></details></section></div>`,
@@ -40,6 +71,15 @@ export async function datasetsPage(profile, account, id) {
         notice(saved.created ? '已保存新版本。' : '数据内容已存在，已打开原版本。');
         if (id === saved.id) refresh();
         else navigate('datasets', saved.id);
+      });
+      bindForm(root, 'reinspect-form', async data => {
+        const saved = await api.reinspect({
+          sample_id: data.get('sample_id'),
+          decision: data.get('decision'),
+          note: data.get('note'),
+        });
+        notice('已登记复检，受影响的试配单已重新计算。');
+        refresh();
       });
     },
   };

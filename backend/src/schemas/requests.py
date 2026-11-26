@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
 from typing import Annotated
 
-from src.constants.workflow import Decision
+from src.constants.workflow import Decision, InspectionDecision
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -29,4 +29,10 @@ class RunRequest(Request):
 class ReviewRequest(Request):
     decision: Decision
     samples: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=120)]], Field(max_length=500)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=1000)]
+
+
+class ReinspectionRequest(Request):
+    sample_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    decision: InspectionDecision
     note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=1000)]

@@ -3,6 +3,7 @@ import { table } from '../components/common/table.js';
 import { heading, empty } from '../components/common/heading.js';
 import { status } from '../components/common/status.js';
 import { bindForm, notice } from '../hooks/forms.js';
+import { invalidations } from '../constants/enums.js';
 import { navigate } from '../router/routes.js';
 import { escapeHtml as e, timeText } from '../utils/format.js';
 
@@ -27,7 +28,8 @@ export async function runsPage(profile, account, id) {
         {key:'label',label:'计算单'}, {key:'parameter',label:parameter.label}, {key:'status',label:'状态'},
         {key:'created_at',label:'提交时间'},
       ], runs, (run, column, value) => {
-        if (column.key === 'label') return `<a href="#results/${run.id}">${e(value)}</a>`;
+        if (column.key === 'label') return `<a href="#results/${run.id}">${e(value)}</a>` +
+          (run.invalidated_at ? ` <span class="muted">· ${e(invalidations[run.invalidation] || '复检作废')}</span>` : '');
         if (column.key === 'status') return status(value);
         return column.key === 'created_at' ? e(timeText(value)) : e(value);
       }) : empty('等待首个计算单', '选择数据和参数后提交计算，随后可以在此查看记录。')}

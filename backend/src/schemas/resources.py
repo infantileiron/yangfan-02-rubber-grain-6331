@@ -21,6 +21,8 @@ def run_view(run, include_result=False):
         "status": run.status, "error": run.error, "actor": run.actor,
         "created_at": utc(run.created_at), "started_at": utc(run.started_at),
         "finished_at": utc(run.finished_at),
+        "invalidated_at": utc(run.invalidated_at), "invalidation": run.invalidation,
+        "invalidation_reason": run.invalidation_reason, "superseded_by": run.superseded_by,
     }
     if include_result:
         item["result"] = run.result
@@ -31,7 +33,16 @@ def review_view(review):
     return {
         "id": review.id, "run_id": review.run_id, "decision": review.decision,
         "samples": review.samples, "note": review.note, "reviewer": review.reviewer,
+        "expired_at": utc(review.expired_at), "expired_reason": review.expired_reason,
         "created_at": utc(review.created_at),
+    }
+
+
+def reinspection_view(item):
+    return {
+        "id": item.id, "sample_id": item.sample_id, "decision": item.decision,
+        "note": item.note, "reviewer": item.reviewer, "revision": item.revision,
+        "created_at": utc(item.created_at),
     }
 
 
